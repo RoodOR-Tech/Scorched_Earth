@@ -343,6 +343,25 @@
     #fireBtn { bottom: calc(160px + env(safe-area-inset-bottom)); padding: 12px 20px; font-size: 22px; }
     .keyhint { display: none; }
   }
+  .overlay { overflow:auto; justify-content:safe center; padding:20px 8px; }
+  .overlay > *, .weapon { flex-shrink:0; }
+  .rail { flex-wrap:nowrap; overflow-x:auto; justify-content:safe center; pointer-events:auto; scrollbar-color:var(--p2) #120930; }
+  .weapon { white-space:nowrap; }
+  @media(max-width:540px) {
+    .menu { min-width:0; width:100%; }
+    .menu-row { flex-direction:column; padding:6px; }
+    .opt { padding:4px; min-height:44px; flex:1; }
+    .menu-row .opts { width:100%; }
+    .overlay { gap:12px; }
+    .menu { gap:6px; }
+  }
+  .menu button { touch-action:manipulation; }
+  #viewerHelp { max-width:340px; padding:16px; line-height:1.6; text-align:center; color:var(--ink); }
+  #viewerHelp:not([hidden]) + .menu { display:none; }
+  @media(max-height:740px) {
+    .overlay h1 { font-size:40px; }
+    .overlay h1 .sub { display:none; }
+  }
 </style>
 </head>
 <body>
@@ -398,7 +417,7 @@
   <div class="keyhint">
     <b>←/→</b> angle<br>
     <b>↑/↓</b> power<br>
-    <b>1–9,0,-,=</b> weapons<br>
+    <b>1–9,0,-,=,Q,W,E</b> weapons<br>
     <b>SPACE</b> fire<br>
     <b>R</b> restart
   </div>
@@ -415,6 +434,10 @@
       <span style="background: linear-gradient(135deg, var(--p2), var(--p3)); -webkit-background-clip: text; background-clip: text;">///NEON</span>
       <span class="sub">A DIRT THROWING SIMULATOR</span>
     </h1>
+    <div id="viewerHelp" role="status">
+      <strong>Game controls unavailable</strong><br>
+      This game needs JavaScript. If you’re in a file preview, tap Download, then open scorched-neon.html from Downloads in Chrome.
+    </div>
     <div class="menu">
       <div class="menu-row">
         <span class="lbl">MODE</span>
@@ -438,6 +461,16 @@
           <button class="opt on" data-val="hills">ROLLING</button>
           <button class="opt" data-val="sharp">JAGGED</button>
           <button class="opt" data-val="plateau">PLATEAU</button>
+        </div>
+      </div>
+      <div class="menu-row">
+        <span class="lbl">WEATHER</span>
+        <div class="opts" data-group="weather">
+          <button class="opt on" data-val="auto">AUTO</button>
+          <button class="opt" data-val="clear">CLEAR</button>
+          <button class="opt" data-val="rain">RAIN</button>
+          <button class="opt" data-val="snow">SNOW</button>
+          <button class="opt" data-val="storm">STORM</button>
         </div>
       </div>
       <button id="startBtn">ENGAGE</button>
@@ -513,6 +546,9 @@ const WEAPONS = [
   { name: 'DIRT',     desc: 'build wall',    kind: 'dirt',   r: 55,  dmg: 0,   ammo: 3,    key: '0' },
   { name: 'NUKE',     desc: 'apocalypse',    kind: 'nuke',   r: 130, dmg: 150, ammo: 1,    key: '-' },
   { name: 'SHIELD',   desc: 'absorbs 50hp',  kind: 'shield', r: 0,   dmg: 0,   ammo: 2,    key: '=' },
+  { name:'FAN', desc:'5-shot spread', kind:'fan', r:24, dmg:23, ammo:3, key:'q' },
+  { name:'QUAKE', desc:'ground ripple', kind:'quake', r:36, dmg:38, ammo:2, key:'w' },
+  { name:'PULSE', desc:'strips shields', kind:'pulse', r:54, dmg:30, ammo:2, key:'e' },
 ];
 
 /* ---------- Game state ---------- */
@@ -652,6 +688,7 @@ function placeTanks() {
 
 /* ---------- Collapse tanks onto terrain (after damage) ---------- */
 function settleTanks() {
+  let falling = false;
   for (const tk of tanks) {
     if (tk.dead) continue;
     const xi = Math.round(clamp(tk.x, 0, W - 1));
@@ -665,17 +702,37 @@ function settleTanks() {
         // Fall damage if big drop
         if (tk.fallVel > 8) tk.hp = Math.max(0, tk.hp - Math.floor(tk.fallVel * 2));
         tk.fallVel = 0;
+      } else {
+        falling = true;
       }
     } else {
       tk.y = groundY - 10;
       tk.fallVel = 0;
     }
   }
+  return falling;
 }
 
 /* ---------- Wind ---------- */
+let forecast = 'auto', weather = 'clear', weatherTurns = 0;
+const climate = {
+  clear: {wind:.08, drag:1},
+  rain:  {wind:.09, drag:.998},
+  snow:  {wind:.06, drag:.996},
+  storm: {wind:.16, drag:.998}
+};
+const launchSpeed = power => power * .26;
+const drift = vx => vx * climate[weather].drag + wind;
 function newWind() {
-  wind = rand(-0.08, 0.08);
+  if (forecast === 'auto') {
+    if (weatherTurns++ % 4 === 0) {
+      const options = Object.keys(climate).filter(name => name !== weather);
+      weather = options[Math.floor(Math.random() * options.length)];
+    }
+  } else weather = forecast;
+  const limit = climate[weather].wind;
+  wind = rand(-limit, limit);
+  el('windPanel').querySelector('.lbl').textContent = weather.toUpperCase() + ' / WIND';
 }
 
 /* ---------- Damage / explosions ---------- */
@@ -760,7 +817,7 @@ function fireWeapon(tk, wpnIdx) {
   // angle 0 = right, 90 = up, 180 = left
   const bx = tk.x + Math.cos(rad) * barrelLen;
   const by = tk.y - Math.sin(rad) * barrelLen;
-  const v = tk.power * 0.26;
+  const v = launchSpeed(tk.power);
   const vx = Math.cos(rad) * v;
   const vy = -Math.sin(rad) * v;
 
@@ -776,6 +833,17 @@ function fireWeapon(tk, wpnIdx) {
     return true;
   }
 
+  if (W_.kind === 'fan') {
+    for (let i = -2; i <= 2; i++) {
+      const angle = rad + i * .065;
+      projectiles.push({
+        x:bx, y:by, vx:v*Math.cos(angle), vy:-v*Math.sin(angle),
+        weapon:W_, owner:tk, trail:[], life:0, kind:'fan', data:{}
+      });
+    }
+    phase = 'projectile';
+    return true;
+  }
   projectiles.push({
     x: bx, y: by, vx, vy,
     weapon: W_,
@@ -825,7 +893,6 @@ function laserFire(tk, bx, by, rad) {
       explode(hit.x, hit.y, 25, 0, tk.color);
     }
   }
-  setTimeout(() => { checkDead(); nextTurn(); }, 400);
   phase = 'projectile';
 }
 
@@ -837,7 +904,7 @@ function stepProjectiles() {
     p.trail.push({ x: p.x, y: p.y });
     if (p.trail.length > 30) p.trail.shift();
     // Integrate
-    p.vx += wind;
+    p.vx = drift(p.vx);
     p.vy += GRAV;
     p.x += p.vx;
     p.y += p.vy;
@@ -923,6 +990,21 @@ function stepProjectiles() {
 
 function onImpact(p, directTank) {
   const W_ = p.weapon;
+  if (W_.kind === 'pulse') {
+    for (const tank of tanks) {
+      if (Math.hypot(tank.x-p.x, tank.y-p.y) <= 100) tank.shield = 0;
+    }
+    effects.push({type:'ring', x:p.x, y:p.y, r:2, maxR:100, life:22, maxLife:22, color:'#60ffff'});
+    explode(p.x, p.y, W_.r, W_.dmg, '#60ffff');
+    return;
+  }
+  if (W_.kind === 'quake') {
+    const points = [-84,-42,42,84].map(dx => Math.round(p.x+dx))
+      .filter(x => x >= 0 && x < W).map(x => [x, terrain[x]]);
+    explode(p.x, p.y, W_.r, W_.dmg, '#ff9c57');
+    for (const [x,y] of points) explode(x,y,27,30,'#ff6840');
+    return;
+  }
   if (W_.kind === 'dirt') {
     addTerrain(p.x, p.y, W_.r);
     effects.push({ type: 'ring', x: p.x, y: p.y, r: 2, maxR: W_.r, life: 18, maxLife: 18, color: '#a08060' });
@@ -1101,13 +1183,60 @@ function drawBackground() {
   grd.addColorStop(1, 'rgba(255,46,147,0)');
   ctx.fillStyle = grd;
   ctx.fillRect(cx - r * 2, cy - r * 2, r * 4, r * 4);
-  ctx.globalCompositeOperation = 'lighter';
-  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-  core.addColorStop(0, '#ff2e93');
-  core.addColorStop(0.6, 'rgba(255,46,147,0.3)');
-  core.addColorStop(1, 'rgba(255,46,147,0)');
-  ctx.fillStyle = core;
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx,cy,r,0,TAU);
+  ctx.clip();
+  const sunset = ctx.createLinearGradient(0,cy-r,0,cy+r);
+  sunset.addColorStop(0,'#ffdc85');
+  sunset.addColorStop(.55,'#ff598b');
+  sunset.addColorStop(1,'#9020bd');
+  ctx.fillStyle = sunset;
+  ctx.fillRect(cx-r,cy-r,2*r,.8*r);
+  for (let i=0;i<12;i++) ctx.fillRect(cx-r,cy-r*.2+i*r*.1,2*r,r*(.096-i*.006));
+  ctx.restore();
+
+}
+
+function drawSkyline() {
+  ctx.save();
+  for (let layer=0; layer<3; layer++) {
+    ctx.beginPath();
+    ctx.moveTo(0,H);
+    for (let x=0; x<W+24*DPR; x+=24*DPR) {
+      const u = x/W*16 + layer*7;
+      const y = .39 + layer*.076 + .056*Math.sin(u) + .032*Math.sin(3*u) + .015*Math.cos(11*u);
+      ctx.lineTo(x,H*y);
+    }
+    ctx.lineTo(W,H);
+    ctx.fillStyle = ['#502459','#31194c','#201438'][layer];
+    ctx.fill();
+    ctx.strokeStyle = ['#e07aa8','#a362b3','#5263a6'][layer];
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawWeather() {
+  if (weather === 'clear') return;
+  const t = performance.now()/1000;
+  const snow = weather === 'snow';
+  ctx.save();
+  ctx.fillStyle = snow ? '#94ddff19' : '#21377233';
+  ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle = snow ? '#efffffaa' : '#82caff66';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = DPR*(snow ? 2 : 1);
+  ctx.beginPath();
+  const count = weather === 'storm' ? 460 : 220;
+  for (let i=0; i<count; i++) {
+    const speed = (snow ? 48 : 530)*DPR*(1+i%7*.12);
+    const dx = wind*speed*3;
+    const x = ((i*W*.618 + t*dx + (snow ? 10*Math.sin(t+i) : 0))%W+W)%W;
+    const y = (i*H*.371 + speed*t)%H;
+    ctx.moveTo(x,y);
+    ctx.lineTo(x+dx*.018,y+speed*.018);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -1125,6 +1254,18 @@ function drawTerrain() {
   g.addColorStop(1, '#050015');
   ctx.fillStyle = g;
   ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+  for (let i=1;i<=9;i++) {
+    ctx.beginPath();
+    for (let x=0;x<W;x+=4) {
+      ctx.lineTo(x,terrain[x]+DPR*i*(9+2*Math.sin(x/W*19+i*.2)));
+    }
+    ctx.strokeStyle = i%3 ? '#bd62ff33' : '#ff6ac552';
+    ctx.stroke();
+  }
+  ctx.restore();
 
   // Outline glow
   ctx.beginPath();
@@ -1165,7 +1306,14 @@ function drawTank(tk) {
 
   // Tracks
   ctx.fillStyle = '#1a0530';
-  ctx.fillRect(-14, 0, 28, 4);
+  // The physical ground contact is ten pixels below the tank origin.
+  ctx.fillRect(-14, 0, 28, 10);
+  ctx.fillStyle = tk.color;
+  for (let x = -9; x <= 9; x += 6) {
+    ctx.beginPath();
+    ctx.arc(x, 5, 2, 0, TAU);
+    ctx.fill();
+  }
   ctx.fillStyle = '#0a0218';
   ctx.fillRect(-12, -1, 24, 2);
 
@@ -1316,6 +1464,8 @@ function render() {
   }
 
   drawBackground();
+  drawSkyline();
+  drawWeather();
   drawTerrain();
   for (const tk of tanks) drawTank(tk);
   for (const p of projectiles) drawProjectile(p);
@@ -1337,7 +1487,6 @@ function checkDead() {
 }
 
 function nextTurn() {
-  settleTanks();
   checkDead();
   if (phase === 'gameover') return;
   newWind();
@@ -1360,10 +1509,10 @@ function simulateShot(angle, power, tk, wpnIdx) {
   const rad = angle * Math.PI / 180;
   let x = tk.x + Math.cos(rad) * 18;
   let y = tk.y - Math.sin(rad) * 18;
-  let vx = Math.cos(rad) * power * 0.18;
-  let vy = -Math.sin(rad) * power * 0.18;
+  let vx = Math.cos(rad) * launchSpeed(power);
+  let vy = -Math.sin(rad) * launchSpeed(power);
   for (let i = 0; i < 600; i++) {
-    vx += wind;
+    vx = drift(vx);
     vy += GRAV;
     x += vx; y += vy;
     if (x < 0 || x > W) break;
@@ -1403,6 +1552,10 @@ function doAITurn() {
     else if (roll < 0.45 && tk.inventory['ROLLER'] > 0) wpnIdx = 6;
     else if (roll < 0.6 && tk.inventory['MIRV-3'] > 0) wpnIdx = 3;
     else wpnIdx = 1;
+  }
+  if (aiSkill > 0 && roll > .75) {
+    const choices = availableIdx.filter(({w}) => ['fan','quake','pulse'].includes(w.kind));
+    if (choices.length) wpnIdx = choices[Math.floor(Math.random()*choices.length)].i;
   }
   tk.selected = wpnIdx;
 
@@ -1484,6 +1637,8 @@ function renderRail() {
   const cur = tanks[turn];
   if (!cur) return;
   const rail = el('rail');
+  const scroll = rail.scrollLeft;
+  const changed = rail.querySelector('.sel')?.dataset.idx !== String(cur.selected);
   rail.innerHTML = '';
   WEAPONS.forEach((w, i) => {
     const b = document.createElement('button');
@@ -1500,6 +1655,8 @@ function renderRail() {
     };
     rail.appendChild(b);
   });
+  rail.scrollLeft = scroll;
+  if (changed) rail.querySelector('.sel').scrollIntoView({block:'nearest', inline:'nearest'});
 }
 
 function showFlash(text) {
@@ -1547,7 +1704,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'ArrowDown')  { tk.power = clamp(tk.power - (e.shiftKey ? 5 : 1), 15, 100); e.preventDefault(); }
   if (e.key === ' ') { fireWeapon(tk, tk.selected); e.preventDefault(); }
   // Weapon keys 1-9,0,-,=
-  const idx = WEAPONS.findIndex(w => w.key === e.key);
+  const idx = WEAPONS.findIndex(w => w.key === e.key.toLowerCase());
   if (idx >= 0 && tk.inventory[WEAPONS[idx].name] > 0) { tk.selected = idx; }
   updateHUD();
 });
@@ -1560,15 +1717,19 @@ document.querySelectorAll('.menu-row .opts').forEach(g => {
     b.classList.add('on');
     const grp = g.dataset.group;
     const val = b.dataset.val;
+    if (grp === 'weather') forecast = val;
     if (grp === 'mode') mode = val;
     if (grp === 'ai') aiSkill = +val;
     if (grp === 'terrain') terrainType = val;
   });
 });
 el('startBtn').onclick = startGame;
+el('viewerHelp').hidden = true;
 
 function startGame() {
   el('title').classList.add('hidden');
+  weatherTurns = 0;
+  weather = 'clear';
   buildTerrain(terrainType);
   placeTanks();
   projectiles = [];
@@ -1594,7 +1755,8 @@ function loop() {
   if (phase === 'projectile') {
     stepProjectiles();
     stepRollers();
-    if (projectiles.length === 0) {
+    const falling = settleTanks();
+    if (!falling && projectiles.length === 0) {
       if (settleTimer === 0) settleTimer = 30;
       else {
         settleTimer--;
